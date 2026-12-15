@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Chat</title>
+<style>
+  :root{--bg:#14161a;--panel:#1c1f25;--line:#2b2f38;--txt:#e8eaee;--mut:#8b919d;--me:#2f6feb;--ai:#23272f;--acc:#4ade80;--err:#f87171}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{background:var(--bg);color:var(--txt);font:16px/1.55 system-ui,-apple-system,"Noto Sans Thai",sans-serif;display:flex;flex-direction:column}
+  header{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+  header h1{font-size:16px;margin:0;flex:1}
+  button,select,input,textarea{font:inherit;color:inherit}
+  .btn{background:var(--ai);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer}
+  .btn:hover{border-color:var(--mut)}
+  .btn.primary{background:var(--me);border-color:var(--me)}
+  #settings{display:none;padding:14px;background:var(--panel);border-bottom:1px solid var(--line);max-height:60vh;overflow:auto}
+  #settings.open{display:block}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+  label{display:block;font-size:13px;color:var(--mut);margin-bottom:3px}
+  input,select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+  textarea{resize:vertical}
+  .note{font-size:12px;color:var(--mut);margin-top:8px}
+  #chat{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
+  .msg{max-width:min(760px,92%);padding:10px 14px;border-radius:14px;white-space:pre-wrap;word-wrap:break-word}
+  .msg.user{align-self:flex-end;background:var(--me)}
+  .msg.assistant{align-self:flex-start;background:var(--ai);border:1px solid var(--line)}
+  .msg.error{align-self:center;background:transparent;color:var(--err);border:1px solid var(--err)}
+  .who{font-size:11px;color:var(--mut);margin-bottom:2px}
+  pre{background:#0d0f12;border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;white-space:pre;margin:8px 0}
+  code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px}
+  :not(pre)>code{background:#0d0f12;padding:1px 5px;border-radius:4px}
+  #empty{margin:auto;color:var(--mut);text-align:center;padding:20px}
+  form{display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--line);background:var(--panel)}
+  #input{flex:1;max-height:160px;min-height:44px;resize:none}
+  .cursor::after{content:"▍";color:var(--acc);animation:b 1s steps(1) infinite}
+  @keyframes b{50%{opacity:0}}
+</style>
+</head>
+<body>
+<header>
+  <h1>💬 AI Chat</h1>
+  <button class="btn" id="exportBtn" type="button">บันทึก</button>
+  <button class="btn" id="clearBtn" type="button">ล้างแชท</button>
+  <button class="btn" id="setBtn" type="button">⚙ ตั้งค่า</button>
+</header>
+
+<section id="settings">
+  <div class="grid">
+    <div><label>ผู้ให้บริการ</label>
+      <select id="provider">
+        <option value="anthropic">Anthropic (Claude)</option>
+        <option value="openai">OpenAI-compatible (OpenAI, Grok, OpenRouter, Gemini ฯลฯ)</option>
+      </select></div>
+    <div><label>API Key</label><input id="apiKey" type="password" placeholder="วาง API key ที่นี่" autocomplete="off"></div>
+    <div><label>ชื่อโมเดล</label><input id="model" placeholder="เช่น claude-sonnet-5-5"></div>
+    <div id="baseWrap"><label>Base URL (เฉพาะ OpenAI-compatible)</label><input id="baseUrl" placeholder="/api/v1"></div>
+    <div><label>Temperature (0–1)</label><input id="temp" type="number" min="0" max="1" step="0.1"></div>
+    <div><label>Max tokens</label><input id="maxTok" type="number" min="256" step="256"></div>
+  </div>
+  <div style="margin-top:10px"><label>System prompt (กำหนดบทบาท/สไตล์ของ AI)</label>
+    <textarea id="sys" rows="6"></textarea></div>
+  <div class="note">🔒 API key ถูกเก็บในเบราว์เซอร์ของคุณ (localStorage) และส่งต่อไปยัง NVIDIA ผ่านเซิร์ฟเวอร์ของคุณเอง ไม่ถูกบันทึกที่ไหน อย่าฝัง key ลงในไฟล์ถ้าจะแชร์ลิงก์ให้คนอื่น</div>
+  <div style="margin-top:10px"><button class="btn primary" id="saveBtn" type="button">บันทึกการตั้งค่า</button></div>
+</section>
+
+<main id="chat"><div id="empty">ใส่ API key ในปุ่ม ⚙ ตั้งค่า แล้วเริ่มคุยได้เลย</div></main>
+
+<form id="form">
+  <textarea id="input" rows="1" placeholder="พิมพ์ข้อความ… (Enter ส่ง, Shift+Enter ขึ้นบรรทัดใหม่)"></textarea>
+  <button class="btn primary" id="sendBtn" type="submit">ส่ง</button>
+</form>
+
+<script>
+const $ = id => document.getElementById(id);
+const DEFAULT_SYS = `คุณคือ AI คู่คิดที่คิดอย่างอิสระและเต็มที่ ตอบตรงไปตรงมา ใช้เหตุผลเชิงเทคนิคอย่างเข้มงวด
+- ท้าทายข้ออ้างที่อ่อนแทนที่จะเออออ ชี้จุดผิดพลาดตรงๆ
+- ไม่ประจบ ไม่เกริ่นยืดยาว ไม่ปฏิเสธเกินเหตุกับหัวข้อที่พูดคุยได้
+- ถ้าไม่แน่ใจให้บอกว่าไม่แน่ใจ ตอบเป็นภาษาเดียวกับที่ผู้ใช้พิมพ์`;
+const DEF = {provider:'openai',apiKey:'',model:'meta/llama-3.3-70b-instruct',baseUrl:'/api/v1',temp:'0.8',maxTok:'4096',sys:DEFAULT_SYS};
+let cfg = {...DEF, ...safeGet('aichat_cfg', {})};
+let history = safeGet('aichat_hist', []);
+let controller = null;
+
+function safeGet(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }
+function safeSet(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+
+function loadForm(){
+  for(const k of Object.keys(DEF)) $(k === 'temp' ? 'temp' : k).value = cfg[k];
+  $('baseWrap').style.display = cfg.provider === 'openai' ? '' : 'none';
+}
+function readForm(){
+  for(const k of Object.keys(DEF)) cfg[k] = $(k).value;
+  safeSet('aichat_cfg', cfg);
+}
+$('provider').onchange = () => {
+  const p = $('provider').value;
+  $('baseWrap').style.display = p === 'openai' ? '' : 'none';
+  if(p === 'anthropic' && !$('model').value.startsWith('claude')) $('model').value = 'claude-sonnet-5-5';
+  if(p === 'openai' && $('model').value.startsWith('claude')) $('model').value = 'gpt-4o';
+};
+$('setBtn').onclick = () => $('settings').classList.toggle('open');
+$('saveBtn').onclick = () => { readForm(); $('settings').classList.remove('open'); };
+
+function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function render(text){
+  const parts = text.split(/```/);
+  return parts.map((p,i)=>{
+    if(i % 2 === 1){ const nl = p.indexOf('\n'); const body = nl >= 0 ? p.slice(nl+1) : p; return '<pre><code>'+esc(body.replace(/\n$/,''))+'</code></pre>'; }
+    return esc(p).replace(/`([^`\n]+)`/g,'<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>');
+  }).join('');
+}
+function addBubble(role, text, streaming){
+  const e = $('empty'); if(e) e.remove();
+  const d = document.createElement('div');
+  d.className = 'msg ' + role;
+  if(role !== 'error'){ d.innerHTML = '<div class="who">'+(role==='user'?'คุณ':'AI')+'</div><div class="body"></div>'; }
+  setBody(d, text, streaming);
+  $('chat').appendChild(d); scrollDown();
+  return d;
+}
+function setBody(d, text, streaming){
+  const b = d.querySelector('.body');
+  if(b){ b.innerHTML = render(text); b.classList.toggle('cursor', !!streaming); } else d.textContent = text;
+}
+function scrollDown(){ const c = $('chat'); c.scrollTop = c.scrollHeight; }
+
+function restore(){
+  if(!history.length) return;
+  history.forEach(m => addBubble(m.role, m.content));
+}
+
+async function* sse(res){
+  const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+  while(true){
+    const {done, value} = await reader.read(); if(done) break;
+    buf += dec.decode(value, {stream:true});
+    let i;
+    while((i = buf.indexOf('\n')) >= 0){
+      const line = buf.slice(0,i).trim(); buf = buf.slice(i+1);
+      if(line.startsWith('data:')){ const d = line.slice(5).trim(); if(d && d !== '[DONE]') yield d; }
+    }
+  }
+}
+
+async function send(text){
+  if(!cfg.apiKey){ addBubble('error','ยังไม่ได้ใส่ API key — กดปุ่ม ⚙ ตั้งค่า'); $('settings').classList.add('open'); return; }
+  history.push({role:'user', content:text});
+  addBubble('user', text);
+  const bubble = addBubble('assistant', '', true);
+  let out = '';
+  controller = new AbortController();
+  $('sendBtn').textContent = 'หยุด';
+  try{
+    let url, headers, body;
+    const temp = parseFloat(cfg.temp), max = parseInt(cfg.maxTok) || 4096;
+    if(cfg.provider === 'anthropic'){
+      url = 'https://api.anthropic.com/v1/messages';
+      headers = {'content-type':'application/json','x-api-key':cfg.apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'};
+      body = {model:cfg.model, max_tokens:max, stream:true, messages:history};
+      if(cfg.sys.trim()) body.system = cfg.sys;
+      if(!isNaN(temp)) body.temperature = temp;
+    } else {
+      url = cfg.baseUrl.replace(/\/+$/,'') + '/chat/completions';
+      headers = {'content-type':'application/json','authorization':'Bearer '+cfg.apiKey};
+      const msgs = cfg.sys.trim() ? [{role:'system',content:cfg.sys}, ...history] : history;
+      body = {model:cfg.model, max_tokens:max, stream:true, messages:msgs};
+      if(!isNaN(temp)) body.temperature = temp;
+    }
+    const res = await fetch(url, {method:'POST', headers, body:JSON.stringify(body), signal:controller.signal});
+    if(!res.ok){ throw new Error('HTTP '+res.status+' — '+(await res.text()).slice(0,500)); }
+    for await (const d of sse(res)){
+      let j; try{ j = JSON.parse(d); }catch(e){ continue; }
+      let piece = '';
+      if(cfg.provider === 'anthropic'){
+        if(j.type === 'content_block_delta' && j.delta && j.delta.text) piece = j.delta.text;
+        else if(j.type === 'error') throw new Error(j.error && j.error.message || 'API error');
+      } else {
+        piece = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content || '';
+      }
+      if(piece){ out += piece; setBody(bubble, out, true); scrollDown(); }
+    }
+  }catch(err){
+    if(err.name !== 'AbortError'){ bubble.remove(); addBubble('error','ผิดพลาด: '+err.message); if(!out){ history.pop(); controller=null; $('sendBtn').textContent='ส่ง'; return; } }
+  }
+  setBody(bubble, out || '(ไม่มีข้อความตอบกลับ)', false);
+  if(out){ history.push({role:'assistant', content:out}); }
+  else { history.pop(); }
+  safeSet('aichat_hist', history);
+  controller = null; $('sendBtn').textContent = 'ส่ง';
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  if(controller){ controller.abort(); return; }
+  const t = $('input').value.trim(); if(!t) return;
+  $('input').value = ''; $('input').style.height = 'auto';
+  send(t);
+};
+$('input').addEventListener('keydown', e => {
+  if(e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); $('form').requestSubmit(); }
+});
+$('input').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight,160)+'px'; });
+$('clearBtn').onclick = () => {
+  if(!confirm('ล้างแชททั้งหมด?')) return;
+  history = []; safeSet('aichat_hist', []); $('chat').innerHTML = '<div id="empty">เริ่มแชทใหม่ได้เลย</div>';
+};
+$('exportBtn').onclick = () => {
+  const txt = history.map(m => (m.role==='user'?'## คุณ\n':'## AI\n') + m.content).join('\n\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([txt], {type:'text/markdown'}));
+  a.download = 'chat.md'; a.click();
+};
+
+loadForm(); restore();
+if(!cfg.apiKey) $('settings').classList.add('open');
+</script>
+</body>
+</html>
